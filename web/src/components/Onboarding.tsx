@@ -36,7 +36,7 @@ const stepDescriptions = [
   "The folder with the code you want to review.",
   "Nothing runs until you start.",
 ];
-const loginCommands = { codex: "codex login", "claude-code": "claude auth login" } as const;
+const loginCommands = { codex: "codex login", "claude-code": "claude auth login", opencode: "opencode auth login" } as const;
 
 /**
  * A list in the raised panel that scrolls inside a fixed height. The edges
@@ -121,7 +121,7 @@ function Welcome({ onStart }: { onStart: () => void }) {
  * saved as custom endpoints (Chat Completions, bearer key).
  */
 type SetupOption =
-  | { key: string; kind: "subscription"; provider: "codex" | "claude-code"; label: string; hint: string }
+  | { key: string; kind: "subscription"; provider: "codex" | "claude-code" | "opencode"; label: string; hint: string }
   | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph"; label: string; hint: string }
   | { key: string; kind: "preset"; brand: string; label: string; hint: string; baseUrl: string }
   | { key: "custom"; kind: "custom"; label: string; hint: string };
@@ -129,6 +129,7 @@ type SetupOption =
 const setupOptions: SetupOption[] = [
   { key: "codex", kind: "subscription", provider: "codex", label: "Codex subscription", hint: "Your ChatGPT plan, through the Codex CLI" },
   { key: "claude-code", kind: "subscription", provider: "claude-code", label: "Claude subscription", hint: "Your Claude plan, through Claude Code" },
+  { key: "opencode", kind: "subscription", provider: "opencode", label: "OpenCode", hint: "Any model your OpenCode CLI is signed in to" },
   { key: "openai", kind: "api", provider: "openai", label: "OpenAI API key", hint: "Billed to your OpenAI API account" },
   { key: "anthropic", kind: "api", provider: "anthropic", label: "Anthropic API key", hint: "Billed to your Anthropic API account" },
   { key: "morph", kind: "api", provider: "morph", label: "Morph", hint: "API key" },

@@ -32,6 +32,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
     case "anthropic": return anthropicModels(options.key, request, signal);
     case "morph": return morphModels(options.key, request, signal);
     case "codex": return codexModels(options.runner ?? runCli, signal);
+    case "opencode": return openCodeModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }
 }
@@ -199,6 +200,15 @@ async function codexModels(runner: CliRunner, signal: AbortSignal): Promise<Prov
   return catalog.data.models.filter(model => model.visibility === undefined || model.visibility === "list")
     .sort((a, b) => (a.priority ?? 1e9) - (b.priority ?? 1e9))
     .map(model => ({ id: model.slug, label: model.display_name || model.slug }));
+}
+
+/** `opencode models` prints one provider/model id per line; "default" leaves the choice to the user's opencode config. */
+async function openCodeModels(runner: CliRunner, signal: AbortSignal): Promise<ProviderModel[]> {
+  const result = await inTempDirectory(cwd => runner({ command: "opencode", args: ["models"], cwd, env: subscriptionEnvironment(), signal, timeoutMs: 20_000 }))
+    .catch(() => { throw new Error("OpenCode could not list its models. Check that OpenCode is installed and signed in."); });
+  if (result.exitCode !== 0) throw new Error("OpenCode could not list its models. Update OpenCode and check that it is signed in.");
+  const ids = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^[\w.-]+\/\S+$/.test(line));
+  return [{ id: "default", label: "OpenCode default" }, ...ids.map(id => ({ id, label: id }))];
 }
 
 const claudeCatalogSchema = z.object({

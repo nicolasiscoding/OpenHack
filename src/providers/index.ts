@@ -4,7 +4,7 @@ import type { Settings } from "../shared/contracts";
 import { MORPH_BASE_URL, customKeyName, customRef, isCustomRef, customRefId, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderStatus } from "../shared/providers";
 import { AnthropicClient } from "./anthropic";
 import { ChatCompletionsClient, endpointRequest } from "./chat-completions";
-import { ClaudeCodeClient, CodexClient, probeSubscriptionLogin } from "./subscription";
+import { ClaudeCodeClient, CodexClient, OpenCodeClient, probeSubscriptionLogin, type SubscriptionProvider } from "./subscription";
 
 export function defaultModel(provider: ProviderId): string {
   if (provider === "openai") return process.env.OPENAI_MODEL || providerDefinitions.openai.defaultModel;
@@ -24,6 +24,7 @@ export function createClient(settings: Settings, saved: ApiCredentials = {}): Ag
     }
     case "codex": return new CodexClient(settings.model, settings.reasoning);
     case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
+    case "opencode": return new OpenCodeClient(settings.model, settings.reasoning);
     default: {
       if (!isCustomRef(settings.provider)) throw new Error("Unknown provider.");
       const endpoint = (settings.customEndpoints ?? []).find(e => e.id === customRefId(settings.provider));
@@ -50,11 +51,12 @@ function customStatuses(endpoints: CustomEndpoint[], saved: ApiCredentials): Pro
   });
 }
 
+const cliFor = (id: "codex" | "claude-code" | "opencode"): SubscriptionProvider => id === "claude-code" ? "claude" : id;
 let loginCache: {expires: number; pending: Promise<ProviderStatus[]>} | undefined;
 async function subscriptionStatuses(refresh: boolean): Promise<ProviderStatus[]> {
   if (refresh || !loginCache || loginCache.expires < Date.now()) {
-    const pending = Promise.all((["codex", "claude-code"] as const).map(async id => {
-      const probe = await probeSubscriptionLogin(id === "codex" ? "codex" : "claude");
+    const pending = Promise.all((["codex", "claude-code", "opencode"] as const).map(async id => {
+      const probe = await probeSubscriptionLogin(cliFor(id));
       return {id, ready: probe.ready, detail: probe.message};
     }));
     loginCache = {expires: Date.now() + 15_000, pending};
@@ -94,6 +96,6 @@ export async function requireProvider(provider: ProviderRef, saved: ApiCredentia
     if (endpoint.auth !== "none" && !effectiveCredentials(saved)[customKeyName(endpoint.id)]) throw new Error(`Add the API key for ${endpoint.name} in Settings.`);
     return;
   }
-  const status = await probeSubscriptionLogin(provider === "codex" ? "codex" : "claude");
+  const status = await probeSubscriptionLogin(cliFor(provider));
   if (!status.ready) throw new Error(status.message);
 }

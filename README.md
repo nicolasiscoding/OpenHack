@@ -42,7 +42,7 @@ The standalone executable includes the Bun runtime, dashboard assets and the pen
 
 Extract the archive, then run `openhack`. You can place the executable in a directory on your `PATH` to run it from any terminal. Archives also include licenses and a build manifest; a separate SHA-256 checksum file accompanies each download.
 
-An AI provider is required to scan. API-key mode needs no additional provider software. To use a Codex or Claude Code subscription, install and sign in to that provider's official CLI.
+An AI provider is required to scan. API-key mode needs no additional provider software. To use a Codex or Claude Code subscription, or any model you reach through OpenCode, install and sign in to that CLI.
 
 ## Start your first scan
 
@@ -52,7 +52,7 @@ openhack
 
 OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through three steps:
 
-1. **Connect a provider.** Save an OpenAI or Anthropic API key, or use an existing Codex or Claude Code login.
+1. **Connect a provider.** Save an OpenAI or Anthropic API key, or use an existing Codex, Claude Code or OpenCode login.
 2. **Choose a project.** Browse with the native folder chooser or enter a directory path. On systems without a native chooser, use the built-in folder browser.
 3. **Start the scan.** Review the settings and follow the scan's progress.
 
@@ -68,6 +68,7 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | Custom endpoint | Any OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
+| OpenCode | OpenCode CLI login (`opencode auth login`) | Whatever provider serves the model you pick |
 
 Connect a provider in **Settings** or use environment variables for API access:
 
@@ -92,7 +93,12 @@ openhack scan /path/to/project --codex
 
 claude auth login
 openhack scan /path/to/project --claude-code
+
+opencode auth login
+openhack scan /path/to/project --opencode --model openrouter/deepseek/deepseek-v4-flash
 ```
+
+OpenCode runs any model it is signed in to, named `provider/model` as `opencode models` lists them. The model `default` uses your OpenCode configuration's default. OpenCode has no flag to turn its tools off, so OpenHack runs it with every permission denied (the model is offered no tools), plugins and project configuration off, a private server, and an empty working folder, and stops the scan if OpenCode reports any tool activity. Your global OpenCode configuration still loads, so its provider settings apply. OpenCode has no structured-output mode, so the response schema is sent in the prompt and every reply is validated; a model that does not answer with that JSON leaves the pass incomplete. OpenCode is for scans; pentests need an API provider.
 
 OpenHack keeps control of the scanning workflow and source tools. Subscription adapters invoke the provider CLI in an isolated temporary directory with its native execution tools disabled. They reuse the CLI's authentication without copying its login tokens.
 
