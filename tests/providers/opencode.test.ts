@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { z } from "zod";
 import { OpenCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { inspectEvent } from "../../src/providers/cli-protocol";
@@ -20,10 +21,10 @@ function opencodeOutput(value: unknown) {
   return [
     JSON.stringify({type: "step_start", timestamp: 1, sessionID: "ses_test", part: part({type: "step-start"})}),
     JSON.stringify({type: "text", timestamp: 2, sessionID: "ses_test", part: part({type: "text", text: JSON.stringify(value)})}),
-    JSON.stringify({type: "step_finish", timestamp: 3, sessionID: "ses_test", part: part({type: "step-finish", reason: "stop", tokens: {input: 11, output: 5, reasoning: 2, cache: {read: 3, write: 0}}})}),
+    JSON.stringify({type: "step_finish", timestamp: 3, sessionID: "ses_test", part: part({type: "step-finish", reason: "stop", tokens: {input: 11, output: 5, reasoning: 2, cache: {read: 3, write: 4}}})}),
   ].join("\n");
 }
-const signedIn = "OpenCode      Personal      stored\nOpenRouter    OpenRouter    stored\n";
+const signedIn = JSON.stringify([{id: "opencode", name: "OpenCode", connections: []}]);
 function runner(outputs: string[], requests: CliRequest[] = [], auth = signedIn): CliRunner {
   return async request => {
     requests.push(request);
@@ -35,13 +36,22 @@ function runner(outputs: string[], requests: CliRequest[] = [], auth = signedIn)
   };
 }
 
+/** Every opencode call runs under the isolated env, with a fresh, empty config folder inside its private temp dir. */
+function expectIsolated(request: CliRequest) {
+  expect(request.env.OPENCODE_CONFIG_DIR).toBe(join(request.cwd, "config"));
+  expect(JSON.parse(request.env.OPENCODE_CONFIG_CONTENT!)).toEqual({permissions: [{action: "*", resource: "*", effect: "deny"}]});
+  expect(request.env.OPENCODE_DISABLE_FREE_MODELS).toBe("1");
+  expect(request.args).toContain("--standalone");
+}
+
 test("opencode login probe: ready with a stored integration, not ready without one, never echoes output", async () => {
   const requests: CliRequest[] = [];
   const ready = await probeSubscriptionLogin("opencode", {runner: runner([], requests)});
   expect(ready).toMatchObject({installed: true, authenticated: true, ready: true, authentication: "opencode"});
   expect(requests[0]!.command).toBe("opencode");
-  expect(requests[0]!.args).toEqual(["auth", "list", "--standalone"]);
-  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], "No authenticated integrations\n")});
+  expect(requests[0]!.args).toEqual(["auth", "list", "--standalone", "--format", "json"]);
+  expectIsolated(requests[0]!);
+  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], "[]")});
   expect(none.ready).toBe(false);
   expect(none.message).toContain("opencode auth login");
   const missing = await probeSubscriptionLogin("opencode", {runner: async () => { throw new Error("spawn ENOENT"); }});
@@ -62,12 +72,12 @@ test("opencode runs headless with every tool denied and none of the user's confi
   expect(JSON.parse(run.env.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({plugins: ["-*"]});
   expect(run.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
   // An empty config dir replaces the global one: its MCP servers, AGENTS.md and instructions never load (verified live, v2.4.5).
-  expect(run.env.OPENCODE_CONFIG_DIR).toBe(run.cwd);
+  expectIsolated(run);
   for (const flag of ["OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"]) expect(run.env[flag]).toBe("1");
   // No structured-output flag: the response schema travels in the prompt.
   expect(run.input).toContain('"kind"');
   expect(run.input).toContain("Do not use any native CLI tools.");
-  expect(usage).toEqual([14, 7, 3]);
+  expect(usage).toEqual([18, 7, 3]);
 });
 
 test("opencode default model defers to the user's opencode configuration", async () => {
@@ -90,7 +100,7 @@ test("opencode tool, error, and unknown events fail closed", () => {
   expect(() => inspectEvent("opencode", JSON.stringify({type: "tool_use", part: part({type: "tool", tool: "bash"})}))).toThrow("native tool");
   expect(() => inspectEvent("opencode", JSON.stringify({type: "text", part: part({type: "tool", tool: "read"})}))).toThrow("native tool");
   expect(() => inspectEvent("opencode", JSON.stringify({type: "error", error: {type: "provider.auth", message: "secret-bearing provider text"}}))).toThrow("could not complete");
-  try { inspectEvent("opencode", JSON.stringify({type: "error", error: {message: "secret-bearing provider text"}})); } catch (error) { expect(String(error)).not.toContain("secret"); }
+  expect(() => inspectEvent("opencode", JSON.stringify({type: "error", error: {message: "secret-bearing provider text"}}))).toThrow(/^(?!.*secret).*$/);
   expect(() => inspectEvent("opencode", JSON.stringify({type: "permission_asked"}))).toThrow("unsupported event");
   for (const type of ["step_start", "text", "reasoning", "step_finish"]) expect(() => inspectEvent("opencode", JSON.stringify({type, part: part({type: type.replace("_", "-")})}))).not.toThrow();
 });
@@ -111,8 +121,9 @@ test("opencode is a scan provider, not a pentest provider, with a CLI shortcut",
 test("opencode models are listed from `opencode models`", async () => {
   const requests: CliRequest[] = [];
   const models = await listProviderModels("opencode", {runner: async request => { requests.push(request); return {exitCode: 0, stderr: "", stdout: "opencode-go/deepseek-v4.1-flash-fast\nopenrouter/deepseek/deepseek-v4-flash\n\n"}; }});
-  expect(requests[0]!.args).toEqual(["models"]);
-  expect(requests[0]!.env.OPENCODE_CONFIG_DIR).toBe(requests[0]!.cwd);
+  // Without --standalone the CLI asks the user's background service, which ignores this env (security review).
+  expect(requests[0]!.args).toEqual(["models", "--standalone"]);
+  expectIsolated(requests[0]!);
   expect(models).toEqual([
     {id: "default", label: "OpenCode default"},
     {id: "opencode-go/deepseek-v4.1-flash-fast", label: "opencode-go/deepseek-v4.1-flash-fast"},
@@ -131,6 +142,13 @@ test("each opencode session is deleted after its run, including a run that faile
     await new OpenCodeClient("default", undefined, {runner: runner([output], requests)}).run(options()).catch(() => {});
     const removal = requests.find(request => request.args[0] === "session")!;
     expect(removal.args).toEqual(["session", "delete", "ses_test", "--standalone"]);
-    expect(removal.env.OPENCODE_CONFIG_DIR).toBe(removal.cwd);
+    expectIsolated(removal);
   }
+});
+
+test("an unclosed code fence is invalid output, not a hang", async () => {
+  const unclosed = opencodeOutput("x").replace(JSON.stringify(JSON.stringify("x")), JSON.stringify("```json\n" + "\n".repeat(200_000)));
+  const started = Date.now();
+  await expect(new OpenCodeClient("default", undefined, {runner: runner([unclosed])}).run(options())).rejects.toThrow("invalid scanner output");
+  expect(Date.now() - started).toBeLessThan(2_000);
 });

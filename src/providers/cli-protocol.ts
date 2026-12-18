@@ -153,7 +153,7 @@ export function parseAnswer<T>(provider: "codex" | "claude" | "opencode", output
       if (event.type === "text" && typeof body?.text === "string") text = body.text;
       if (event.type === "step_finish") {
         completed = true; const usage = record(body?.tokens), cache = record(usage?.cache);
-        input += numeric(usage?.input) + numeric(cache?.read); tokens += numeric(usage?.output) + numeric(usage?.reasoning); cached += numeric(cache?.read);
+        input += numeric(usage?.input) + numeric(cache?.read) + numeric(cache?.write); tokens += numeric(usage?.output) + numeric(usage?.reasoning); cached += numeric(cache?.read);
       }
     } else if (provider === "codex") {
       const item = record(event.item);

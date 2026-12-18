@@ -52,11 +52,24 @@ function customStatuses(endpoints: CustomEndpoint[], saved: ApiCredentials): Pro
 }
 
 const cliFor = (id: "codex" | "claude-code" | "opencode"): SubscriptionProvider => id === "claude-code" ? "claude" : id;
+/**
+ * opencode's login check boots a private server (about 2 s), so a ready answer is kept for 5 minutes instead of 15 s.
+ * "Check again" (refresh) always asks anew, so a fresh `opencode auth login` shows at once.
+ */
+let openCodeCache: {expires: number; pending: ReturnType<typeof probeSubscriptionLogin>} | undefined;
+function openCodeLogin(refresh: boolean): ReturnType<typeof probeSubscriptionLogin> {
+  if (refresh || !openCodeCache || openCodeCache.expires < Date.now()) {
+    const pending = probeSubscriptionLogin("opencode");
+    openCodeCache = {expires: Date.now() + 15_000, pending};
+    pending.then(probe => { if (probe.ready && openCodeCache?.pending === pending) openCodeCache.expires = Date.now() + 300_000; }, () => { openCodeCache = undefined; });
+  }
+  return openCodeCache.pending;
+}
 let loginCache: {expires: number; pending: Promise<ProviderStatus[]>} | undefined;
 async function subscriptionStatuses(refresh: boolean): Promise<ProviderStatus[]> {
   if (refresh || !loginCache || loginCache.expires < Date.now()) {
     const pending = Promise.all((["codex", "claude-code", "opencode"] as const).map(async id => {
-      const probe = await probeSubscriptionLogin(cliFor(id));
+      const probe = id === "opencode" ? await openCodeLogin(refresh) : await probeSubscriptionLogin(cliFor(id));
       return {id, ready: probe.ready, detail: probe.message};
     }));
     loginCache = {expires: Date.now() + 15_000, pending};

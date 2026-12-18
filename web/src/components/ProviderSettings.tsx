@@ -24,7 +24,7 @@ import { PROVIDER_PRESETS, normalizeUrl, presetForUrl, type ProviderPreset } fro
 export type ModelLists = Partial<Record<ProviderRef, { models?: ProviderModel[]; error?: string }>>;
 
 /** The fixed providers, in display order. Custom endpoints follow, one row each. */
-const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "opencode", "anthropic", "openai", "morph"];
+const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph", "opencode"];
 
 /** The model a provider runs: its saved model, else the first model it lists. */
 export function providerModel(settings: SettingsView, lists: ModelLists, ref: ProviderRef): string | undefined {

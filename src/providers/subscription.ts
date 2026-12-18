@@ -20,7 +20,7 @@ const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_
 export async function probeSubscriptionLogin(provider: SubscriptionProvider, options: SubscriptionOptions = {}): Promise<SubscriptionReadiness> {
   const runner = options.runner ?? runCli, directory = await mkdtemp(join(tmpdir(), "openhack-login-"));
   try {
-    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : provider === "opencode" ? ["auth", "list", "--standalone"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
+    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : provider === "opencode" ? ["auth", "list", "--standalone", "--format", "json"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: provider === "opencode" ? opencodeEnvironment(directory) : subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
     if (provider === "codex") {
       const text = `${result.stdout}\n${result.stderr}`;
       const subscription = result.exitCode === 0 && /^Logged in using ChatGPT\b/im.test(text) && !/API\s*key/i.test(text);
@@ -37,7 +37,9 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
     }
     if (provider === "opencode") {
       // Lists integration names only; the output itself is never returned.
-      const ready = result.exitCode === 0 && /\S/.test(result.stdout) && !/No authenticated integrations/i.test(result.stdout);
+      let logins: unknown;
+      try { logins = JSON.parse(result.stdout); } catch { logins = []; }
+      const ready = result.exitCode === 0 && Array.isArray(logins) && logins.length > 0;
       return {installed: true, authenticated: ready, subscription: false, ready, ...(ready ? {authentication: "opencode" as const} : {}), message: ready ? "Connected through OpenCode with its saved login. The provider and billing of the model you pick apply." : "OpenCode is installed, but it has no saved login. Run opencode auth login."};
     }
     let parsed: unknown;
