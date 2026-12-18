@@ -102,7 +102,7 @@ test("a run that ends without step_finish is incomplete", async () => {
 
 test("opencode is a scan provider, not a pentest provider, with a CLI shortcut", () => {
   expect(providerIds).toContain("opencode");
-  expect(providerDefinitions.opencode).toMatchObject({label: "OpenCode", defaultModel: "default", pentests: false});
+  expect(providerDefinitions.opencode).toMatchObject({label: "OpenCode", defaultModel: "opencode-go/hy4", pentests: false});
   expect(createClient({provider: "opencode", model: "default"} as Settings)).toBeInstanceOf(OpenCodeClient);
   expect(scanOptions(parseCli(["scan", "--opencode", "--model", "opencode-go/x"]).values)).toEqual({provider: "opencode", model: "opencode-go/x"});
   expect(() => scanOptions(parseCli(["scan", "--opencode", "--codex"]).values)).toThrow("Choose one provider");
