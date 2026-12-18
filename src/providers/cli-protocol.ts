@@ -176,7 +176,7 @@ export function parseAnswer<T>(provider: "codex" | "claude" | "opencode", output
   onUsage?.(input, tokens, cached);
   const invalid = "Subscription CLI returned invalid scanner output; this pass is incomplete.";
   let value: unknown;
-  try { value = structured ?? JSON.parse(unfence(text ?? "")); }
+  try { value = structured ?? JSON.parse(provider === "opencode" ? unfence(text ?? "") : text ?? ""); }
   catch { throw new Error(invalid); }
   const checked = createEnvelopeSchema(taskSchema, toolSet).safeParse(value);
   if (!checked.success) throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema, toolSet)}`);

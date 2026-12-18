@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
-import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { opencodeEnvironment, runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
 
 /** The provider refused the API key (HTTP 401). The message never echoes the response. */
@@ -202,9 +202,9 @@ async function codexModels(runner: CliRunner, signal: AbortSignal): Promise<Prov
     .map(model => ({ id: model.slug, label: model.display_name || model.slug }));
 }
 
-/** `opencode models` prints one provider/model id per line; "default" leaves the choice to the user's opencode config. */
+/** `opencode models` prints one provider/model id per line, under the same isolated config the scan runs with. */
 async function openCodeModels(runner: CliRunner, signal: AbortSignal): Promise<ProviderModel[]> {
-  const result = await inTempDirectory(cwd => runner({ command: "opencode", args: ["models"], cwd, env: subscriptionEnvironment(), signal, timeoutMs: 20_000 }))
+  const result = await inTempDirectory(cwd => runner({ command: "opencode", args: ["models"], cwd, env: opencodeEnvironment(cwd), signal, timeoutMs: 20_000 }))
     .catch(() => { throw new Error("OpenCode could not list its models. Check that OpenCode is installed and signed in."); });
   if (result.exitCode !== 0) throw new Error("OpenCode could not list its models. Update OpenCode and check that it is signed in.");
   const ids = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^[\w.-]+\/\S+$/.test(line));

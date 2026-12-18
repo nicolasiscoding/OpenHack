@@ -7,20 +7,13 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
-import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { opencodeEnvironment, runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
 export type SubscriptionProvider = "codex" | "claude" | "opencode";
 const labels: Record<SubscriptionProvider, string> = {codex: "Codex", claude: "Claude Code", opencode: "OpenCode"};
 export interface SubscriptionReadiness { installed: boolean; authenticated: boolean; subscription: boolean; ready: boolean; authentication?: "chatgpt" | "api-key" | "claude-subscription" | "opencode"; message: string }
 export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal }
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
-/**
- * opencode has no "ignore user config" or "no tools" flag. Instead: every permission denied (the model is sent no tools),
- * plugins off, no project config, an empty cwd, a private server, and any tool event fails the scan closed.
- * ponytail: the user's global opencode.json still loads (their provider routing, e.g. regional base URLs, needs it);
- * its MCP servers may start but their tools are denied. Point XDG_CONFIG_HOME at an empty dir if that ever matters.
- */
-const opencodeIsolation = {OPENCODE_CONFIG_CONTENT: JSON.stringify({permissions: [{action: "*", resource: "*", effect: "deny"}]}), OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({plugins: ["-*"]}), OPENCODE_DISABLE_PROJECT_CONFIG: "1"};
 const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
 
 /** Ask the official CLI about login mode; never inspect or copy credential files. Raw output stays private. */
@@ -66,7 +59,7 @@ abstract class SubscriptionClient implements AgentClient {
     if (!model.trim() || model.length > 200) throw new Error("Select a valid subscription model.");
     this.runner = options.runner ?? runCli;
   }
-  protected env(): NodeJS.ProcessEnv { return subscriptionEnvironment(); }
+  protected env(_directory: string): NodeJS.ProcessEnv { return subscriptionEnvironment(); }
   protected abstract args(schemaFile: string, schema: string, instructionsFile: string, readiness: SubscriptionReadiness, instructions: string): string[];
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const allowTools = options.allowTools !== false;
@@ -132,7 +125,7 @@ abstract class SubscriptionClient implements AgentClient {
         let envelope: Envelope<T>;
         try {
           const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
-          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: this.env(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
+          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: this.env(directory), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
           if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${labels[this.provider]} CLI: required scanner isolation flags are unsupported.`);
           if (result.exitCode !== 0) throw new Error(`${labels[this.provider]} exited before completing the request. Check subscription access and model availability.`);
           options.signal.throwIfAborted();
@@ -205,8 +198,25 @@ export class ClaudeCodeClient extends SubscriptionClient {
 }
 export class OpenCodeClient extends SubscriptionClient {
   protected provider = "opencode" as const;
+  constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions = {}) {
+    const inner = options.runner ?? runCli;
+    // --archived only hides a session; delete it so scanned source does not stay in opencode's database, even when the run failed closed.
+    const runner: CliRunner = async request => {
+      if (request.args[0] !== "run") return inner(request);
+      let session: string | undefined;
+      try {
+        return await inner({...request, onStdoutLine: line => {
+          if (!session) try { const id = JSON.parse(line)?.sessionID; if (typeof id === "string" && /^ses_\w+$/.test(id)) session = id; } catch { /* The protocol monitor reports invalid lines. */ }
+          request.onStdoutLine?.(line);
+        }});
+      } finally {
+        if (session) await inner({command: "opencode", args: ["session", "delete", session, "--standalone"], cwd: request.cwd, env: request.env, signal: AbortSignal.timeout(15_000), timeoutMs: 15_000}).catch(() => {});
+      }
+    };
+    super(model, reasoning, {...options, runner});
+  }
   // ponytail: reasoning is ignored; opencode picks effort per model variant (provider/model#variant in the model id).
-  protected override env(): NodeJS.ProcessEnv { return {...subscriptionEnvironment(), ...opencodeIsolation}; }
+  protected override env(directory: string): NodeJS.ProcessEnv { return opencodeEnvironment(directory); }
   protected args(): string[] {
     return ["run", "--standalone", "--archived", "--format", "json", ...(this.model === "default" ? [] : ["--model", this.model])];
   }

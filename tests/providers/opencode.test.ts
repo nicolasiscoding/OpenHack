@@ -28,6 +28,7 @@ function runner(outputs: string[], requests: CliRequest[] = [], auth = signedIn)
   return async request => {
     requests.push(request);
     if (request.args[0] === "auth") return {exitCode: 0, stdout: auth, stderr: ""};
+    if (request.args[0] === "session") return {exitCode: 0, stdout: "", stderr: ""};
     const stdout = outputs.shift(); if (stdout === undefined) throw new Error("Unexpected request");
     for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
     return {stdout, stderr: "", exitCode: 0};
@@ -48,7 +49,7 @@ test("opencode login probe: ready with a stored integration, not ready without o
   expect(JSON.stringify([ready, none, missing])).not.toContain("Personal");
 });
 
-test("opencode runs headless with every tool denied, no plugins, no project config, and a private server", async () => {
+test("opencode runs headless with every tool denied and none of the user's config, plugins, instructions or MCP servers", async () => {
   const requests: CliRequest[] = [];
   let usage: unknown[] = [];
   const client = new OpenCodeClient("opencode-go/deepseek-v4.1-flash-fast", undefined, {runner: runner([opencodeOutput({response: {kind: "result", result: {summary: "Checked"}}})], requests)});
@@ -60,6 +61,9 @@ test("opencode runs headless with every tool denied, no plugins, no project conf
   expect(JSON.parse(run.env.OPENCODE_CONFIG_CONTENT!)).toEqual({permissions: [{action: "*", resource: "*", effect: "deny"}]});
   expect(JSON.parse(run.env.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({plugins: ["-*"]});
   expect(run.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+  // An empty config dir replaces the global one: its MCP servers, AGENTS.md and instructions never load (verified live, v2.4.5).
+  expect(run.env.OPENCODE_CONFIG_DIR).toBe(run.cwd);
+  for (const flag of ["OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"]) expect(run.env[flag]).toBe("1");
   // No structured-output flag: the response schema travels in the prompt.
   expect(run.input).toContain('"kind"');
   expect(run.input).toContain("Do not use any native CLI tools.");
@@ -108,6 +112,7 @@ test("opencode models are listed from `opencode models`", async () => {
   const requests: CliRequest[] = [];
   const models = await listProviderModels("opencode", {runner: async request => { requests.push(request); return {exitCode: 0, stderr: "", stdout: "opencode-go/deepseek-v4.1-flash-fast\nopenrouter/deepseek/deepseek-v4-flash\n\n"}; }});
   expect(requests[0]!.args).toEqual(["models"]);
+  expect(requests[0]!.env.OPENCODE_CONFIG_DIR).toBe(requests[0]!.cwd);
   expect(models).toEqual([
     {id: "default", label: "OpenCode default"},
     {id: "opencode-go/deepseek-v4.1-flash-fast", label: "opencode-go/deepseek-v4.1-flash-fast"},
@@ -118,4 +123,14 @@ test("opencode models are listed from `opencode models`", async () => {
 test("a reply wrapped in one json code fence is still read and validated", async () => {
   const fenced = opencodeOutput("x").replace(JSON.stringify(JSON.stringify("x")), JSON.stringify("```json\n" + JSON.stringify({response: {kind: "result", result: {summary: "Fenced"}}}) + "\n```"));
   expect(await new OpenCodeClient("default", undefined, {runner: runner([fenced])}).run(options())).toEqual({summary: "Fenced"});
+});
+
+test("each opencode session is deleted after its run, including a run that failed closed", async () => {
+  for (const output of [opencodeOutput({response: {kind: "result", result: {summary: "Checked"}}}), JSON.stringify({type: "step_start", sessionID: "ses_test", part: part({type: "step-start"})}) + "\n" + JSON.stringify({type: "tool_use", sessionID: "ses_test", part: part({type: "tool", tool: "bash"})})]) {
+    const requests: CliRequest[] = [];
+    await new OpenCodeClient("default", undefined, {runner: runner([output], requests)}).run(options()).catch(() => {});
+    const removal = requests.find(request => request.args[0] === "session")!;
+    expect(removal.args).toEqual(["session", "delete", "ses_test", "--standalone"]);
+    expect(removal.env.OPENCODE_CONFIG_DIR).toBe(removal.cwd);
+  }
 });

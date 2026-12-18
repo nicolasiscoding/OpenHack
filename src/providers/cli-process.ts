@@ -24,6 +24,17 @@ export function subscriptionEnvironment(source: NodeJS.ProcessEnv = process.env)
 }
 
 /**
+ * opencode has no "ignore user config" or "no tools" flag. An empty OPENCODE_CONFIG_DIR replaces the global config
+ * (its MCP servers, plugins, AGENTS.md and instructions never load), every permission is denied (no tools are offered),
+ * and project config and Claude Code's CLAUDE.md and skills are skipped. Checked live against v2.4.5 with a hostile
+ * global config. Logins under XDG_DATA_HOME still work; provider settings in the user's opencode.json do not apply.
+ */
+export function opencodeEnvironment(configDir: string): NodeJS.ProcessEnv {
+  return {...subscriptionEnvironment(), OPENCODE_CONFIG_DIR: configDir, OPENCODE_CONFIG_CONTENT: JSON.stringify({permissions: [{action: "*", resource: "*", effect: "deny"}]}), OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({plugins: ["-*"]}),
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1", OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"};
+}
+
+/**
  * The CLIs usually live in a package manager's folder. A dashboard started
  * outside a login shell (a launcher, a service, a stripped environment) often
  * lacks those on PATH, so they follow whatever PATH already lists.
